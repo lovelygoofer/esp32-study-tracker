@@ -31,7 +31,11 @@ constexpr uint8_t PIN_BUTTON = 32;
 // ------------------------------------------------------------- hardware
 MFRC522 rfid(PIN_SS, PIN_RST);
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
+#ifdef USE_DS1307
+RTC_DS1307 rtc;
+#else
 RTC_DS3231 rtc;
+#endif
 Preferences prefs;
 
 // ---------------------------------------------------------------- state
@@ -327,15 +331,15 @@ const TagDef* findTag(const String& uid) {
 void onTag(const String& uid) {
   wakeScreen();
   Serial.printf("[rfid] tag %s\n", uid.c_str());
+  // Registered tags use their name from KNOWN_TAGS; any other tag is labelled "study".
+  static const TagDef anyTag = {"", "study"};
   const TagDef* t = findTag(uid);
-  if (!t) { flash("Unknown tag", uid.c_str(), 4000); beep(3); return; }
+  if (!t) t = &anyTag;
+
   if (S.mode == Mode::IDLE) {
-    startSession(t->uid, t->name);
-  } else if (uid.equalsIgnoreCase(S.tagUid)) {
-    endSession(false, nowUnix());
-  } else {  // a different tag: switch subject
-    endSession(false, nowUnix());
-    startSession(t->uid, t->name);
+    startSession(uid.c_str(), t->name);  // 1st swipe: start
+  } else {
+    endSession(false, nowUnix());        // 2nd swipe: end
   }
 }
 
@@ -517,10 +521,15 @@ void setup() {
   rtcOk = rtc.begin();
   if (rtcOk) {
     DateTime t = rtc.now();
-    timeValid = !rtc.lostPower() && t.year() >= 2025;
+#ifdef USE_DS1307
+    bool lost = !rtc.isrunning();
+#else
+    bool lost = rtc.lostPower();
+#endif
+    timeValid = !lost && t.year() >= 2025;
     setClock(t.unixtime());
   } else {
-    Serial.println("[rtc] DS3231 not found");
+    Serial.println("[rtc] RTC not found");
   }
 
   if (!LittleFS.begin(true)) Serial.println("[fs] LittleFS mount failed");
