@@ -1,39 +1,49 @@
 # ESP32 RFID Desk Study Tracker
 
-Tap an RFID tag to clock in or out of a study session, and press a button to take a break. The OLED shows a live timer and today's total. Each session is sent over Wi-Fi to a small Python receiver on your computer, which logs it to CSV. If Wi-Fi or your computer is unavailable, events wait in the ESP32's flash and are sent once the computer is reachable again.
+## Overview
+
+The ESP32 RFID Desk Study Tracker is a desk-mounted device for recording study sessions. The user begins and ends a session by presenting an RFID tag to the reader, and a push button switches between study and break periods. An OLED display presents the elapsed session time and the cumulative study time for the current day.
+
+Each completed session is transmitted over Wi-Fi to a lightweight Python receiver on the user's computer, which records it in a CSV file. If the network or the computer is unavailable, events are stored in the ESP32's flash memory and transmitted once the connection is restored.
+
+### Repository structure
 
 ```
 firmware/   PlatformIO project (ESP32 DevKit, Arduino framework)
-server/     study_server.py: receiver, CSV logger and dashboard (Python 3.9+, no installs)
+server/     study_server.py: receiver, CSV logger and dashboard (Python 3.9 or later; no external dependencies)
 ```
 
-## Parts
+## Bill of materials
 
-| Part | Notes |
+| Component | Notes |
 |---|---|
-| ESP32 DevKit (WROOM-32, 30 or 38 pin) | |
-| RC522 RFID module + card + key fob | **3.3 V only.** Powering it from 5 V can kill it. |
-| DS3231 RTC module + CR2032 | Use a DS3231 rather than a DS1307, which needs 5 V and drifts minutes per week. See the battery note below. |
-| 0.96" SSD1306 I2C OLED (128×64, address 0x3C) | |
-| Momentary push button | For break mode |
-| Active buzzer (optional) | 3.3 V type. A 5 V active buzzer is quieter but usually still works. |
+| ESP32 DevKit (WROOM-32, 30- or 38-pin) | — |
+| RC522 RFID module, with one card and one key fob | Operates at **3.3 V only**. Supplying 5 V may permanently damage the module. |
+| DS3231 real-time clock module, with CR2032 cell | The DS3231 is recommended over the DS1307, which requires 5 V and is subject to drift of several minutes per week. See the battery note below. |
+| 0.96-inch SSD1306 I2C OLED display (128 × 64, address 0x3C) | — |
+| Momentary push button | Used to toggle break mode. |
+| Active buzzer (optional) | A 3.3 V model is recommended. A 5 V active buzzer will generally operate, at reduced volume. |
 
 ## Wiring
 
-| From | ESP32 pin | Why this pin |
+### Pin assignments
+
+| Component connection | ESP32 pin | Rationale |
 |---|---|---|
 | RC522 SDA (SS) | GPIO 5 | Default VSPI chip-select |
 | RC522 SCK | GPIO 18 | VSPI clock |
-| RC522 MOSI | GPIO 23 | VSPI |
-| RC522 MISO | GPIO 19 | VSPI |
-| RC522 RST | GPIO 27 | Ordinary GPIO |
-| RC522 IRQ | not connected | The firmware polls instead |
-| RC522 3.3V / GND | 3V3 / GND | |
-| OLED SDA + DS3231 SDA | GPIO 21 | Shared I2C bus (0x3C and 0x68 don't clash) |
-| OLED SCL + DS3231 SCL | GPIO 22 | Shared I2C bus |
-| OLED VCC + DS3231 VCC | 3V3 | Both boards already have I2C pull-ups |
-| Button | GPIO 32 → button → GND | Uses the internal pull-up, so no resistor needed |
-| Buzzer + | GPIO 25 (set `PIN_BUZZER -1` if unused) | |
+| RC522 MOSI | GPIO 23 | VSPI data out |
+| RC522 MISO | GPIO 19 | VSPI data in |
+| RC522 RST | GPIO 27 | General-purpose I/O |
+| RC522 IRQ | Not connected | The firmware polls the reader instead |
+| RC522 3.3V / GND | 3V3 / GND | — |
+| OLED SDA and DS3231 SDA | GPIO 21 | Shared I2C bus; addresses 0x3C and 0x68 do not conflict |
+| OLED SCL and DS3231 SCL | GPIO 22 | Shared I2C bus |
+| OLED VCC and DS3231 VCC | 3V3 | Both modules include on-board I2C pull-up resistors |
+| Push button | GPIO 32 → button → GND | The internal pull-up is used; no external resistor is required |
+| Buzzer (+) | GPIO 25 | Set `PIN_BUZZER` to `-1` if no buzzer is fitted |
+
+### Connection diagram
 
 ```
             ┌──────────── ESP32 ────────────┐
@@ -43,83 +53,101 @@ server/     study_server.py: receiver, CSV logger and dashboard (Python 3.9+, no
             │                     22 SCL ───┼─┼┬ OLED SCL
             │                               │ └┼─ DS3231 SDA
   button ───┤ 32 (to GND)                   │  └─ DS3231 SCL
-  buzzer ───┤ 25                       3V3 ─┼── all VCC (RC522 too!)
+  buzzer ───┤ 25                       3V3 ─┼── all VCC (including RC522)
             └───────────────────────────────┘
 ```
 
-**Pins to keep free:**
-- GPIO 6–11 are wired to the onboard flash. Never use them.
-- GPIO 0, 2, 12 and 15 are boot strapping pins. GPIO 12 is the worst: if it's HIGH at boot, the flash voltage is set wrong and the board won't start.
-- GPIO 34–39 can only be inputs and have no internal pull-ups. They're fine for analog sensors but awkward for buttons or keypads.
-- ADC2 pins (0, 2, 4, 12–15, 25–27) can't do analog reads while Wi-Fi is on. Put analog sensors on ADC1 (GPIO 32–39).
+### Pins to avoid
 
-**Pins for your future sensors:**
-- **DHT22:** GPIO 33
-- **Sound sensor (analog):** GPIO 34 or 35
-- **4×4 keypad:** needs 8 pins, for example rows 13, 14, 16, 17 and columns 26, 4, 33, 15. Using 15 here is OK because the keypad doesn't pull it LOW at boot.
+- **GPIO 6–11** are connected to the on-board flash memory and must not be used.
+- **GPIO 0, 2, 12 and 15** are boot strapping pins. GPIO 12 is the most critical: if it is held HIGH at boot, the flash voltage is configured incorrectly and the board will fail to start.
+- **GPIO 34–39** are input-only and have no internal pull-up resistors. They are suitable for analog sensors but not well suited to buttons or keypads.
+- **ADC2 pins** (0, 2, 4, 12–15 and 25–27) cannot perform analog readings while Wi-Fi is active. Analog sensors should be connected to ADC1 (GPIO 32–39).
 
-**DS3231 battery warning:** the common "ZS-042" DS3231 board tries to charge its coin cell. A normal CR2032 isn't rechargeable, so either use an LIR2032 or remove the charging resistor near the SCL pin (often marked 201).
+### Reserved pins for future sensors
+
+- **DHT22 temperature and humidity sensor:** GPIO 33
+- **Analog sound sensor:** GPIO 34 or GPIO 35
+- **4 × 4 matrix keypad:** requires eight pins; for example, rows on GPIO 13, 14, 16 and 17, and columns on GPIO 26, 4, 33 and 15. GPIO 15 is acceptable in this role because the keypad does not pull it LOW at boot.
+
+### DS3231 battery note
+
+The widely available "ZS-042" DS3231 module includes a circuit that attempts to charge the backup cell. A standard CR2032 cell is not rechargeable. Either fit a rechargeable LIR2032 cell, or remove the charging resistor located near the SCL pin (commonly marked "201").
 
 ## Firmware setup
 
-1. Install VS Code and the PlatformIO extension, then open the `firmware/` folder.
-2. Copy `src/config.example.h` to `src/config.h` and fill in your Wi-Fi details, your computer's IP and a token. Use 2.4 GHz Wi-Fi, because the ESP32 can't see 5 GHz networks.
+1. Install Visual Studio Code and the PlatformIO extension, then open the `firmware/` directory.
+2. Copy `src/config.example.h` to `src/config.h` and enter the Wi-Fi credentials, the computer's IP address and an authentication token. A 2.4 GHz network is required, as the ESP32 does not support 5 GHz Wi-Fi.
 3. Upload the firmware and open the Serial Monitor at 115200 baud.
-4. Tap each tag. The OLED shows **Unknown tag** with its UID. Copy the UIDs into `KNOWN_TAGS`, give each one a name (it becomes the subject label), and upload again.
+4. Present each tag to the reader. The display will show **Unknown tag** together with the tag's UID. Enter each UID in the `KNOWN_TAGS` table in `config.h`, assign it a name (which is recorded as the session's subject label), and upload the firmware again.
 
-**How it behaves**
+> **Security note:** `config.h` contains the Wi-Fi password and is excluded from version control by `.gitignore`. It should not be uploaded to a public repository.
+
+### Operation
 
 | Action | Result |
 |---|---|
-| Tap a tag while idle | Starts a session (shows **Clocked In**) |
-| Tap the same tag again | Ends and saves the session (**Saved!** or **Offline - Queued**) |
-| Tap a different known tag | Ends the current session and starts a new one under that tag's name |
-| Press the button | Toggles between studying and break. Break time isn't counted as study time. |
+| Present a tag while idle | A new session begins; the display shows **Clocked In**. |
+| Present the same tag again | The session ends and is saved; the display shows **Saved!** or **Offline - Queued**. |
+| Present a different registered tag | The current session ends and a new session begins under the new tag's name. |
+| Press the button | Toggles between study and break. Break time is excluded from study time. |
 
-**Safeguards**
-- A session stops automatically after 4 h of study, or after a break longer than 45 min. Both limits can be changed in `config.h`.
-- The session state is saved to flash, so after a power cut the session carries on (shows **Resumed**).
+### Safeguards
 
-**Display**
-- In idle mode the screen turns off after 60 s. While a session is running it dims instead.
-- Every minute the whole layout shifts by one pixel to spread OLED wear.
+- A session is stopped automatically after four hours of study time, or after a break exceeding 45 minutes. Both limits are configurable in `config.h`.
+- Session state is saved to flash memory on every change. If power is interrupted, the session resumes on restart and the display shows **Resumed**.
 
-**Time**
-- The RTC stores UTC and is synced from NTP whenever Wi-Fi is up.
-- The on-screen clock uses `TZ_OFFSET_SECONDS`, which is set to UTC+7 by default.
+### Display behaviour
+
+- When idle, the display switches off after 60 seconds of inactivity. During a session, it is dimmed instead.
+- The display layout shifts by one pixel each minute to distribute OLED wear and reduce burn-in.
+
+### Timekeeping
+
+- The real-time clock stores time in UTC and is synchronised via NTP whenever a Wi-Fi connection is available.
+- The on-screen clock applies the offset defined in `TZ_OFFSET_SECONDS`, which defaults to UTC+7.
 
 ## Computer receiver
+
+### Usage
 
 ```bash
 cd server
 python study_server.py serve --token change-me-to-something-random
-# dashboard:  http://localhost:5005/
+# Dashboard: http://localhost:5005/
 python study_server.py summary --days 7
 ```
 
-**Output files** (in `server/data/`)
-- `sessions.csv`: one row per session, ready for Excel or Sheets
-- `events.jsonl`: the raw event log
+### Output files
 
-**Setup tips**
-- **Fixed IP:** reserve your computer's IP in the router (DHCP reservation) so `SERVER_URL` keeps working.
-- **Firewall:** allow inbound TCP 5005 on private networks. On Windows, accept the prompt that appears the first time you run the receiver.
+The following files are written to `server/data/`:
 
-**Running it in the background**
-- **Windows:** in Task Scheduler, create a task that runs at log on: `pythonw.exe C:\path\study_server.py serve --token ...`
-- **macOS:** use a LaunchAgent, or simply `nohup python3 study_server.py serve --token ... &`
+- `sessions.csv`: one row per completed session, suitable for Excel or Google Sheets.
+- `events.jsonl`: the complete raw event log.
+
+### Network configuration
+
+- **Fixed IP address:** reserve the computer's IP address in the router (DHCP reservation) so that `SERVER_URL` remains valid.
+- **Firewall:** permit inbound TCP connections on port 5005 for private networks. On Windows, accept the firewall prompt displayed when the receiver is first run.
+
+### Running as a background service
+
+- **Windows:** create a Task Scheduler task that runs at log-on: `pythonw.exe C:\path\study_server.py serve --token ...`
+- **macOS:** use a LaunchAgent, or run `nohup python3 study_server.py serve --token ... &`
 - **Linux:** use a `systemd --user` service.
 
-**Test without the hardware**
+### Testing without hardware
+
+The receiver can be tested by sending a sample event manually:
 
 ```bash
 curl -X POST localhost:5005/events -H "X-Auth-Token: change-me-to-something-random" \
   -d '{"event_id":"test1","event_type":"session_end","session_id":"s","tag_name":"fob","timestamp":1764670000,"duration_seconds":1500,"break_seconds":0}'
 ```
 
-### Event format (ESP32 → computer)
+## Event format
 
-The ESP32 sends a JSON array of these to `POST /events`, with an `X-Auth-Token` header:
+The ESP32 transmits a JSON array of events to `POST /events`, with the authentication token in the `X-Auth-Token` header. An example event:
 
 ```json
 {"event_id":"9f3c…","device_id":"desk-01","event_type":"session_end",
@@ -128,12 +156,21 @@ The ESP32 sends a JSON array of these to `POST /events`, with an `X-Auth-Token` 
  "duration_seconds":4800,"break_seconds":600}
 ```
 
-**Field notes**
-- `event_type` is one of `session_start`, `break_start`, `break_end` or `session_end`.
-- `timestamp` is Unix time in UTC.
-- `duration_seconds` is study time only, with breaks left out.
-- `auto_stopped` is set when a safeguard ended the session.
+### Field definitions
 
-**Retries:** the receiver de-duplicates on `event_id`, so resending a batch is always safe.
+| Field | Description |
+|---|---|
+| `event_type` | One of `session_start`, `break_start`, `break_end` or `session_end`. |
+| `timestamp` | Unix time, in UTC. |
+| `duration_seconds` | Study time only; break time is excluded. |
+| `break_seconds` | Total break time within the session. |
+| `time_valid` | Indicates whether the device clock was set when the event was recorded. |
+| `auto_stopped` | Present and `true` when a safeguard ended the session. |
 
-**Why HTTP and not MQTT:** HTTP doesn't need a broker. If you later want Home Assistant or several devices, switch `syncOnce()` to PubSubClient and run Mosquitto.
+### Delivery guarantees
+
+The receiver de-duplicates events by `event_id`. Retransmitting a batch is therefore always safe and does not create duplicate records.
+
+### Choice of protocol
+
+HTTP was selected over MQTT because it does not require a separate message broker. For integration with Home Assistant or support for multiple devices, `syncOnce()` may be adapted to use the PubSubClient library together with a Mosquitto broker.
