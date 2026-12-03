@@ -34,5 +34,9 @@ static const TagDef KNOWN_TAGS[] = {
 #define MAX_BREAK_SECONDS   (45UL * 60UL)   // a break this long ends the session
 #define SCREEN_TIMEOUT_MS   (60UL * 1000UL) // idle: screen off; studying: dimmed
 
+// ---- RTC model ----
+// Default is DS3231. Uncomment the line below if your module is a DS1307.
+// #define USE_DS1307
+
 // ---- Optional active buzzer (set to -1 if you have none) ----
 #define PIN_BUZZER 25
